@@ -27,7 +27,9 @@
 
 ## 速度
 
-在 **Kaggle T4 × 2** 上，量化为 **UD-IQ2_XXS**，参数为 `-c 4096`、`--reasoning off`、整个模型放到两张 GPU（每张大约 11GB）时，实测如下：
+当前 Kaggle 笔记本默认已改为 **32K 上下文**（`CTX = 32768`），并使用 `-fa on`、`-ctk q8_0`、`-ctv q8_0` 压缩 KV cache。若启动时报显存不足，把 `CTX` 改成 `16384` 后再启动。
+
+下面的速度数字是在 **Kaggle T4 × 2**、量化 **UD-IQ2_XXS**、参数为 `-c 4096`、`--reasoning off`、整个模型放到两张 GPU（每张大约 11GB）时测到的；32K 下的速度会与这些数字不同：
 
 - 第二遍（CUDA JIT 缓存已热）：**Prompt 38.2 token/s**，**Generation 27.5 token/s**
 - 第一遍会非常慢。CUDA 12.8 预编译包要在 T4（sm_75）上现场编译 PTX，编译时间会算进这次的速度里。把 `CUDA_CACHE_MAXSIZE` 设为 `4294967296`、`CUDA_CACHE_PATH` 设为 `/kaggle/tmp/nv-cache` 之后，同一会话里再跑一遍就会快起来。
@@ -47,8 +49,8 @@ Kaggle 笔记本第 8 节（可选）会给 `llama-server` 加上随机 API Key�
 
 步骤：
 
-1. 先跑「带密码启动服务」那一格。它会生成 `secrets.token_urlsafe(24)` 密码，写到 `/kaggle/tmp/api_key.txt`，用快速设置（整个模型放两张 GPU，`-c 4096`，`-t 4`，`--reasoning off`）启动服务，并等到 `/health` 返回 200。
-2. 再跑「开隧道」那一格。若还没有 `cloudflared`，会从 GitHub Releases 下载 `cloudflared-linux-amd64` 到 `/kaggle/tmp/cloudflared`。启动命令是 `cloudflared tunnel --protocol http2 --url http://127.0.0.1:8080`（Kaggle 上默认的 QUIC 往往拿不到地址，http2 是实测可用的）。日志在 `/kaggle/tmp/tunnel.log`。最多等约 120 秒，解析到 `https://….trycloudflare.com` 后，会分别打印 **网页地址**（根地址，不带 `/v1`）和 **接口地址**（根地址加 `/v1`）。
+1. 先跑「带密码启动服务」那一格。它会生成 `secrets.token_urlsafe(24)` 密码，写到 `/kaggle/tmp/api_key.txt`，用快速设置（整个模型放两张 GPU，`-c 32768` 加 q8 KV cache，`-t 4`，`--reasoning off`）启动服务，并等到 `/health` 返回 200。
+2. 再跑「开隧道」那一格。若还没有 `cloudflared`，会从 GitHub Releases 下载 `cloudflared-linux-amd64` 到 `/kaggle/tmp/cloudflared`。启动命令是 `cloudflared tunnel --protocol http2 --url http://127.0.0.1:8080`（Kaggle 上默认的 QUIC 往往拿不到地址，http2 是实测可用的）。日志在 `/kaggle/tmp/tunnel.log`。解析到 `https://….trycloudflare.com` 后，会分别打印 **网页地址**（根地址，不带 `/v1`）和 **接口地址 / Base URL**（根地址加 `/v1`）。若日志出现 429 或申请失败，该格会先杀掉旧的 `cloudflared`，再按 30 / 60 / 120 秒退避自动重试（最多约 5 次）。
 3. 按你怎么用，选对应的地址：
    - **在浏览器里聊天：** 打开网页地址，这是 llama-server 自带的聊天页面，在页面里填上 API Key 就能聊。
    - **填进 Cherry Studio 这类软件：** 有的客户端会自动在后面补 `/v1`，所以 Base URL 先填**不带** `/v1` 的网页地址。要是连不上，再改成带 `/v1` 的接口地址。
@@ -59,6 +61,7 @@ Kaggle 笔记本第 8 节（可选）会给 `llama-server` 加上随机 API Key�
 - 带 `/v1` 的是给程序调用的接口，不是网页。用浏览器打开接口地址，通常只会看到 `401 Invalid API Key`。
 - **密码只留在你自己那边，不要把 API Key 或带密码的截图发出来。**
 - 每次重开会话，地址和密码都会变。
+- **只重启 `llama-server` 时不必重开隧道。** 原来的 `trycloudflare` 地址还能用，客户端里不用换。只有隧道断了，或需要重新申请时，再跑开隧道那一格。
 - Kaggle 会话空闲一段时间会自动断；正在用的时候也最多大约 12 小时。
 - 国内连这种临时地址有时会慢或者连不上，连不上可以挂着代理再试。
 
@@ -72,11 +75,13 @@ Kaggle 笔记本第 8 节（可选）会给 `llama-server` 加上随机 API Key�
 - 用 `subprocess` 跑命令时，必须把 stdout / stderr 捕获后再打印，否则 Colab / Kaggle 格子里什么都不显示。
 - CUDA **13.5** 预编译包会在 Colab / Kaggle 的驱动上崩溃（驱动最高到 CUDA 13.0，驱动版本 580），报错是 `the provided PTX was compiled with an unsupported toolchain`。请用 **12.8** 的包。
 - 12.8 的包在 Kaggle 上缺 `libcudart.so.12`、`libcublas.so.12`、`libcublasLt.so.12`。llama.cpp **不会明显报错，会悄悄退回 CPU**，速度大约每秒 4 个 token。用 pip 装上 `nvidia-cuda-runtime-cu12` 和 `nvidia-cublas-cu12`，并加入 `LD_LIBRARY_PATH` 后就正常了；这时 `--list-devices` 能列出两张 T4。
-- 在 Kaggle T4 × 2 上，去掉 `-ot per_layer_token_embd=CPU`（以及 `--lazy-mode on`、`--load-mode mmap`）之后，整个约 22GB 的模型（含 engram）可以分到两张 GPU 上，每张大约 11GB。上下文用 `-c 4096`，线程用 `-t 4`。
+- 在 Kaggle T4 × 2 上，去掉 `-ot per_layer_token_embd=CPU`（以及 `--lazy-mode on`、`--load-mode mmap`）之后，整个约 22GB 的模型（含 engram）可以分到两张 GPU 上，每张大约 11GB。当前默认上下文是 `-c 32768`，并用 `-fa on`、`-ctk q8_0`、`-ctv q8_0` 压缩 KV cache（b13004 的 `-fa` 必须带 `on`）。线程用 `-t 4`。若启动时报 CUDA OOM，把笔记本里的 `CTX` 改成 `16384`，先停掉 `llama-server`，再重跑 `common_args` 那格和启动格。
 - 第一遍推理会很慢，因为 12.8 包要在 T4（sm_75）上 JIT 编译 PTX；默认 CUDA 缓存大约只有 256MB，存不下会反复编译。把缓存加大并指定到 `/kaggle/tmp/nv-cache` 后，第二遍开始才是真实速度。
 - `--reasoning` 只接受 `on` / `off` / `auto`。写成 `high` 或 `low` 会报 `unknown value for --reasoning`，格子可能完全没有输出。
 - 端口通了不等于模型已经加载完。`llama-server` 在加载过程中会让 `/v1/chat/completions` 返回 **HTTP 503**。要等 `http://127.0.0.1:8080/health` 返回 200 再发请求。另外，这个地址只在 Kaggle 会话内部有效，从自己电脑的浏览器访问是打不开的。
 - 想在自己电脑上用时，Kaggle 里的 `127.0.0.1:8080` 从本机浏览器是打不开的。第 8 节用 `cloudflared` 做临时公网隧道；默认 QUIC 在 Kaggle 上常常拿不到地址，要加 `--protocol http2`。浏览器请打开**不带** `/v1` 的网页地址，那是 llama-server 自带的聊天页面，在页面里填 API Key 即可。带 `/v1` 的是接口，用浏览器打开只会看到 `401 Invalid API Key`。Cherry Studio 这类会自动补 `/v1` 的软件，Base URL 先填不带 `/v1` 的地址，连不上再试带 `/v1` 的。
+- 只重启 `llama-server`（例如改了上下文）时，不必重开 Cloudflare 隧道，原来的公网地址还能用。不要一重启服务就重跑开隧道格。
+- Cloudflare 临时隧道报 `429` 或 `quick tunnel provisioning failed`：免费 quick tunnel 被限流了（Kaggle 共用出口 IP 时常见）。开隧道那格会自动退避重试；若仍失败，等 3 到 5 分钟再单独重跑该格，不要连续狂点。
 
 ## 许可
 
