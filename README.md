@@ -15,7 +15,7 @@
 5. 从上往下逐格运行。模型和程序都放在临时目录，每次新会话需要重新下载（一般几分钟）。
 6. **测试格请连续运行两遍。** 第一遍会在 T4 上现场编译显卡程序，非常慢，不用看速度；第二遍走缓存，才是真实速度。
 
-可选的最后一格会在会话里启动 `llama-server`（`http://127.0.0.1:8080`）。**这个地址只能在本 Kaggle 会话内部访问**（例如在单元格里用 `curl`）。在你自己电脑的浏览器里打开 `127.0.0.1:8080` 是打不开的，那是你自己电脑上的地址，不是 Kaggle 的机器。
+可选的第 7 节会在会话里启动 `llama-server`（`http://127.0.0.1:8080`）。**这个地址只能在本 Kaggle 会话内部访问**（例如在单元格里用 `curl`）。在你自己电脑的浏览器里打开 `127.0.0.1:8080` 是打不开的，那是你自己电脑上的地址，不是 Kaggle 的机器。如果想在自己电脑上的客户端里用，继续跑第 8 节，用带密码的临时公网地址转出来。
 
 ## 快速开始：Colab（单卡 T4）
 
@@ -32,7 +32,34 @@
 - 第二遍（CUDA JIT 缓存已热）：**Prompt 38.2 token/s**，**Generation 27.5 token/s**
 - 第一遍会非常慢。CUDA 12.8 预编译包要在 T4（sm_75）上现场编译 PTX，编译时间会算进这次的速度里。把 `CUDA_CACHE_MAXSIZE` 设为 `4294967296`、`CUDA_CACHE_PATH` 设为 `/kaggle/tmp/nv-cache` 之后，同一会话里再跑一遍就会快起来。
 
+同一套参数下，用 `llama-server` 从自己电脑上的客户端接入时（模型已加载、JIT 缓存已热）：
+
+- 长度为 **361 token** 的提示：**151 token/s**
+- 生成：**34.4 token/s**
+
+读提示会比命令行里那条短测试更快，是因为客户端还会带上系统提示，总长度更长，显卡可以一次性批量处理，启动开销占比更小；服务一直开着，也不用每次重新加载模型。
+
 Colab 单卡没有在同样的「整模上 GPU」配置下测完，这里不列数字。
+
+## 在自己电脑上用（Kaggle 公网地址）
+
+Kaggle 笔记本第 8 节（可选）会给 `llama-server` 加上随机 API Key，再用 Cloudflare 的免费临时通道开一个公网地址，这样你可以在自己电脑上的 OpenAI 兼容客户端里用，例如 Cherry Studio、Chatbox。
+
+步骤：
+
+1. 先跑「带密码启动服务」那一格。它会生成 `secrets.token_urlsafe(24)` 密码，写到 `/kaggle/tmp/api_key.txt`，用快速设置（整个模型放两张 GPU，`-c 4096`，`-t 4`，`--reasoning off`）启动服务，并等到 `/health` 返回 200。
+2. 再跑「开隧道」那一格。若还没有 `cloudflared`，会从 GitHub Releases 下载 `cloudflared-linux-amd64` 到 `/kaggle/tmp/cloudflared`。启动命令是 `cloudflared tunnel --protocol http2 --url http://127.0.0.1:8080`（Kaggle 上默认的 QUIC 往往拿不到地址，http2 是实测可用的）。日志在 `/kaggle/tmp/tunnel.log`。最多等约 120 秒，解析 `https://….trycloudflare.com` 后，打印的 **Base URL** 是这个地址加上 `/v1`。
+3. 在客户端里新建一个「OpenAI 兼容」服务：Base URL 填打印出来的地址，API Key 填上一格的密码，模型名随便填（比如 `qwen4`）。
+
+注意：
+
+- 在浏览器里直接打开这个公网地址，通常会看到 `401 Invalid API Key`，这是正常的：浏览器不会带上密码。
+- **密码只留在你自己那边，不要把 API Key 或带密码的截图发出来。**
+- 每次重开会话，地址和密码都会变。
+- Kaggle 会话空闲一段时间会自动断；正在用的时候也最多大约 12 小时。
+- 国内连这种临时地址有时会慢或者连不上，连不上可以挂着代理再试。
+
+同一套参数下，从客户端接入的实测速度：长度为 361 token 的提示约 **151 token/s**，生成约 **34.4 token/s**。
 
 ## 踩坑记录
 
@@ -46,6 +73,7 @@ Colab 单卡没有在同样的「整模上 GPU」配置下测完，这里不列�
 - 第一遍推理会很慢，因为 12.8 包要在 T4（sm_75）上 JIT 编译 PTX；默认 CUDA 缓存大约只有 256MB，存不下会反复编译。把缓存加大并指定到 `/kaggle/tmp/nv-cache` 后，第二遍开始才是真实速度。
 - `--reasoning` 只接受 `on` / `off` / `auto`。写成 `high` 或 `low` 会报 `unknown value for --reasoning`，格子可能完全没有输出。
 - 端口通了不等于模型已经加载完。`llama-server` 在加载过程中会让 `/v1/chat/completions` 返回 **HTTP 503**。要等 `http://127.0.0.1:8080/health` 返回 200 再发请求。另外，这个地址只在 Kaggle 会话内部有效，从自己电脑的浏览器访问是打不开的。
+- 想在自己电脑上用时，Kaggle 里的 `127.0.0.1:8080` 从本机浏览器是打不开的。第 8 节用 `cloudflared` 做临时公网隧道；默认 QUIC 在 Kaggle 上常常拿不到地址，要加 `--protocol http2`。浏览器打开公网地址看到 `401 Invalid API Key` 是正常的，把地址和密码填进客户端即可。
 
 ## 许可
 
