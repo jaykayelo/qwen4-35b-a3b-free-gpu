@@ -48,12 +48,15 @@ Kaggle 笔记本第 8 节（可选）会给 `llama-server` 加上随机 API Key�
 步骤：
 
 1. 先跑「带密码启动服务」那一格。它会生成 `secrets.token_urlsafe(24)` 密码，写到 `/kaggle/tmp/api_key.txt`，用快速设置（整个模型放两张 GPU，`-c 4096`，`-t 4`，`--reasoning off`）启动服务，并等到 `/health` 返回 200。
-2. 再跑「开隧道」那一格。若还没有 `cloudflared`，会从 GitHub Releases 下载 `cloudflared-linux-amd64` 到 `/kaggle/tmp/cloudflared`。启动命令是 `cloudflared tunnel --protocol http2 --url http://127.0.0.1:8080`（Kaggle 上默认的 QUIC 往往拿不到地址，http2 是实测可用的）。日志在 `/kaggle/tmp/tunnel.log`。最多等约 120 秒，解析 `https://….trycloudflare.com` 后，打印的 **Base URL** 是这个地址加上 `/v1`。
-3. 在客户端里新建一个「OpenAI 兼容」服务：Base URL 填打印出来的地址，API Key 填上一格的密码，模型名随便填（比如 `qwen4`）。
+2. 再跑「开隧道」那一格。若还没有 `cloudflared`，会从 GitHub Releases 下载 `cloudflared-linux-amd64` 到 `/kaggle/tmp/cloudflared`。启动命令是 `cloudflared tunnel --protocol http2 --url http://127.0.0.1:8080`（Kaggle 上默认的 QUIC 往往拿不到地址，http2 是实测可用的）。日志在 `/kaggle/tmp/tunnel.log`。最多等约 120 秒，解析到 `https://….trycloudflare.com` 后，会分别打印 **网页地址**（根地址，不带 `/v1`）和 **接口地址**（根地址加 `/v1`）。
+3. 按你怎么用，选对应的地址：
+   - **在浏览器里聊天：** 打开网页地址，这是 llama-server 自带的聊天页面，在页面里填上 API Key 就能聊。
+   - **填进 Cherry Studio 这类软件：** 有的客户端会自动在后面补 `/v1`，所以 Base URL 先填**不带** `/v1` 的网页地址。要是连不上，再改成带 `/v1` 的接口地址。
+   - API Key 填上一格的密码，模型名随便填（比如 `qwen4`）。
 
 注意：
 
-- 在浏览器里直接打开这个公网地址，通常会看到 `401 Invalid API Key`，这是正常的：浏览器不会带上密码。
+- 带 `/v1` 的是给程序调用的接口，不是网页。用浏览器打开接口地址，通常只会看到 `401 Invalid API Key`。
 - **密码只留在你自己那边，不要把 API Key 或带密码的截图发出来。**
 - 每次重开会话，地址和密码都会变。
 - Kaggle 会话空闲一段时间会自动断；正在用的时候也最多大约 12 小时。
@@ -73,7 +76,7 @@ Kaggle 笔记本第 8 节（可选）会给 `llama-server` 加上随机 API Key�
 - 第一遍推理会很慢，因为 12.8 包要在 T4（sm_75）上 JIT 编译 PTX；默认 CUDA 缓存大约只有 256MB，存不下会反复编译。把缓存加大并指定到 `/kaggle/tmp/nv-cache` 后，第二遍开始才是真实速度。
 - `--reasoning` 只接受 `on` / `off` / `auto`。写成 `high` 或 `low` 会报 `unknown value for --reasoning`，格子可能完全没有输出。
 - 端口通了不等于模型已经加载完。`llama-server` 在加载过程中会让 `/v1/chat/completions` 返回 **HTTP 503**。要等 `http://127.0.0.1:8080/health` 返回 200 再发请求。另外，这个地址只在 Kaggle 会话内部有效，从自己电脑的浏览器访问是打不开的。
-- 想在自己电脑上用时，Kaggle 里的 `127.0.0.1:8080` 从本机浏览器是打不开的。第 8 节用 `cloudflared` 做临时公网隧道；默认 QUIC 在 Kaggle 上常常拿不到地址，要加 `--protocol http2`。浏览器打开公网地址看到 `401 Invalid API Key` 是正常的，把地址和密码填进客户端即可。
+- 想在自己电脑上用时，Kaggle 里的 `127.0.0.1:8080` 从本机浏览器是打不开的。第 8 节用 `cloudflared` 做临时公网隧道；默认 QUIC 在 Kaggle 上常常拿不到地址，要加 `--protocol http2`。浏览器请打开**不带** `/v1` 的网页地址，那是 llama-server 自带的聊天页面，在页面里填 API Key 即可。带 `/v1` 的是接口，用浏览器打开只会看到 `401 Invalid API Key`。Cherry Studio 这类会自动补 `/v1` 的软件，Base URL 先填不带 `/v1` 的地址，连不上再试带 `/v1` 的。
 
 ## 许可
 
